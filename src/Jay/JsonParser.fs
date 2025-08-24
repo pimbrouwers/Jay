@@ -72,18 +72,18 @@ type internal JsonParser(jsonText:string) =
             skipCommentsAndWhitespace ()
 
     // Recursive descent parser for JSON that uses global mutable index
-    let rec parseValue() =
+    let rec parseValue cont =
         skipCommentsAndWhitespace()
         ensure(i < s.Length)
         match s.[i] with
-        | '"' -> JString(parseString())
-        | '-' -> parseNum()
-        | c when Char.IsDigit(c) -> parseNum()
-        | '{' -> parseObject()
-        | '[' -> parseArray()
-        | 't' -> parseLiteral("true", JBool true)
-        | 'f' -> parseLiteral("false", JBool false)
-        | 'n' -> parseLiteral("null", JNull)
+        | '"' -> cont (JString(parseString()))
+        | '-' -> cont (parseNum())
+        | c when Char.IsDigit(c) -> cont(parseNum())
+        | '{' -> parseObject cont
+        | '[' -> parseArray cont
+        | 't' -> cont(parseLiteral("true", JBool true))
+        | 'f' -> cont(parseLiteral("false", JBool false))
+        | 'n' -> cont(parseLiteral("null", JNull))
         | _ -> throw()
 
     and parseString() =
@@ -145,47 +145,69 @@ type internal JsonParser(jsonText:string) =
         | Some x -> JNumber x
         | _      -> throw()
 
-    and parsePair() =
+    and parsePair cont =
         let key = parseString()
         skipCommentsAndWhitespace()
         ensure(i < s.Length && s.[i] = ':')
         i <- i + 1
         skipCommentsAndWhitespace()
-        key, parseValue()
+        parseValue (fun v -> cont (key, v))
 
-    and parseObject() =
+    and parseObject cont =
         ensure(i < s.Length && s.[i] = '{')
         i <- i + 1
         skipCommentsAndWhitespace()
         let pairs = ResizeArray<_>()
+        let parseObjectEnd() =
+            ensure(i < s.Length && s.[i] = '}')
+            i <- i + 1
+            let res = pairs.ToArray() |> JObject
+            cont res
         if i < s.Length && s.[i] = '"' then
-            pairs.Add(parsePair())
-            skipCommentsAndWhitespace()
-            while i < s.Length && s.[i] = ',' do
-                i <- i + 1
+            parsePair (fun p ->
+                pairs.Add(p)
                 skipCommentsAndWhitespace()
-                pairs.Add(parsePair())
-                skipCommentsAndWhitespace()
-        ensure(i < s.Length && s.[i] = '}')
-        i <- i + 1
-        JObject(pairs.ToArray())
+                let rec parsePairItem() =
+                    if i < s.Length && s.[i] = ',' then
+                        i <- i + 1
+                        skipCommentsAndWhitespace()
+                        parsePair (fun p ->
+                            pairs.Add(p)
+                            skipCommentsAndWhitespace()
+                            parsePairItem())
+                    else
+                        parseObjectEnd()
+                parsePairItem())
+        else
+            parseObjectEnd()
 
-    and parseArray() =
+    and parseArray cont =
         ensure(i < s.Length && s.[i] = '[')
         i <- i + 1
         skipCommentsAndWhitespace()
         let vals = ResizeArray<_>()
+        let parseArrayEnd() =
+            ensure(i < s.Length && s.[i] = ']')
+            i <- i + 1
+            let res = vals.ToArray() |> JArray
+            cont res
         if i < s.Length && s.[i] <> ']' then
-            vals.Add(parseValue())
-            skipCommentsAndWhitespace()
-            while i < s.Length && s.[i] = ',' do
-                i <- i + 1
+            parseValue (fun v ->
+                vals.Add(v)
                 skipCommentsAndWhitespace()
-                vals.Add(parseValue())
-                skipCommentsAndWhitespace()
-        ensure(i < s.Length && s.[i] = ']')
-        i <- i + 1
-        JArray(vals.ToArray())
+                let rec parseArrayItem() =
+                    if i < s.Length && s.[i] = ',' then
+                        i <- i + 1
+                        skipCommentsAndWhitespace()
+                        parseValue (fun v ->
+                            vals.Add(v)
+                            skipCommentsAndWhitespace()
+                            parseArrayItem())
+                    else
+                        parseArrayEnd()
+                parseArrayItem())
+        else
+            parseArrayEnd()
 
     and parseLiteral(expected, r) =
         ensure(i+expected.Length <= s.Length)
@@ -196,7 +218,7 @@ type internal JsonParser(jsonText:string) =
 
     // Start by parsing the top-level value
     member _.Parse() =
-        let value = parseValue()
+        let value = parseValue id
         skipCommentsAndWhitespace()
         if i <> s.Length then
             throw()

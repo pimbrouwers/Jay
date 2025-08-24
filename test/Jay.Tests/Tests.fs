@@ -171,3 +171,15 @@ let ``Multiline comment is skipped`` () =
         */"""
     let j = Json.parse txt
     j?test.AsBool() |> should be True
+
+[<Fact(Skip = "Requires TailCAlls to be enabled")>]
+let ``Can parse deep arrays``() =
+    String.replicate 50000 "[" + String.replicate 50000 "]"
+    |> Json.parse
+    |> ignore
+
+[<Fact(Skip = "Requires TailCAlls to be enabled")>]
+let ``Can parse deep objects``() =
+    (String.replicate 50000 "{\"a\":") + "\"\"" + (String.replicate 50000 "}")
+    |> Json.parse
+    |> ignore
